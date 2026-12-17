@@ -27,7 +27,7 @@ const DEFAULT_CONFIGS: ApiConfig[] = [
 
 function getNativeToolProtocolLabel(config: ApiConfig): string {
     if (config.provider === "Anthropic" && !config.baseUrl) return "Anthropic";
-    if (config.provider === "Google") return "Gemini";
+    if (config.provider === "Google" || config.provider === "Google Cloud") return "Gemini";
     return "OpenAI-compatible";
 }
 
@@ -118,6 +118,11 @@ export function ApiSettings() {
             const baseUrl = determineBaseUrl(config);
             if (!baseUrl) throw new Error("缺少 Base URL");
             if (!config.apiKey) throw new Error("缺少 API Key");
+            if (config.provider === "Google Cloud") {
+                // Agent Platform does not expose an AI Studio-style publisher
+                // model list for this settings flow; require a manual model ID.
+                throw new Error("Gemini platform 不支持在此拉取模型列表，请手动填写模型 ID");
+            }
 
             // Gemini 原生协议（/v1beta）：URL 用 ?key= 鉴权，响应是 { models: [{ name }] }
             // OpenAI 兼容（/v1）：Authorization: Bearer + 响应是 { data: [{ id }] }
@@ -315,6 +320,7 @@ export function ApiSettings() {
                                                 <option value="OpenAI">OpenAI</option>
                                                 <option value="Anthropic">Anthropic</option>
                                                 <option value="Google">Google Gemini</option>
+                                                <option value="Google Cloud">Google Cloud Gemini（Gemini platform）</option>
                                                 <option value="DeepSeek">DeepSeek</option>
                                                 <option value="Groq">Groq</option>
                                                 <option value="OpenRouter">OpenRouter</option>
@@ -329,10 +335,15 @@ export function ApiSettings() {
                                         {/* Custom 必填 Base URL；其他 provider 可选填中转站地址 */}
                                         <div className="flex flex-col gap-1">
                                             <label className="menu-desc ml-1">
-                                                Base URL {config.provider === "Custom" ? "（必填）" : "（可选，留空用官方端点）"}
+                                                Base URL {config.provider === "Custom" || config.provider === "Google Cloud" ? "（必填）" : "（可选，留空用官方端点）"}
                                                 {config.provider === "Google" && (
                                                     <span style={{ color: "#888", marginLeft: 6, fontSize: "0.85em" }}>
                                                         中转站填 https://xxx/v1beta 走原生协议
+                                                    </span>
+                                                )}
+                                                {config.provider === "Google Cloud" && (
+                                                    <span style={{ color: "#888", marginLeft: 6, fontSize: "0.85em" }}>
+                                                        填 https://aiplatform.googleapis.com/v1/projects/PROJECT_ID/locations/global
                                                     </span>
                                                 )}
                                             </label>
@@ -345,7 +356,9 @@ export function ApiSettings() {
                                                         ? "https://api.example.com/v1"
                                                         : config.provider === "Google"
                                                             ? "https://your-proxy.example.com/v1beta"
-                                                            : "默认用官方端点，留空即可"
+                                                            : config.provider === "Google Cloud"
+                                                                ? "https://aiplatform.googleapis.com/v1/projects/<PROJECT_ID>/locations/global"
+                                                                : "默认用官方端点，留空即可"
                                                 }
                                             />
                                         </div>

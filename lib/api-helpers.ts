@@ -10,7 +10,7 @@ const SIMPLE_ANTHROPIC_AUTO_MAX_TOKENS = 8192;
 /**
  * Resolve the base URL for an API config.
  * Priority: user-configured baseUrl > provider default.
- * Supports all 11 UI providers + Custom (relies on baseUrl field).
+ * Supports all 12 UI providers + Custom (relies on baseUrl field).
  */
 export function determineBaseUrl(config: { provider: string; baseUrl?: string }): string {
     if (config.baseUrl) return config.baseUrl;
@@ -18,6 +18,10 @@ export function determineBaseUrl(config: { provider: string; baseUrl?: string })
         case "OpenAI":      return "https://api.openai.com/v1";
         case "Anthropic":   return "https://api.anthropic.com/v1";
         case "Google":      return "https://generativelanguage.googleapis.com/v1beta";
+        // Gemini platform (Agent Platform API) has no project-independent
+        // default: the user must supply a base URL such as
+        // https://aiplatform.googleapis.com/v1/projects/<PROJECT_ID>/locations/global
+        case "Google Cloud": return "";
         case "DeepSeek":    return "https://api.deepseek.com/v1";
         case "Groq":        return "https://api.groq.com/openai/v1";
         case "OpenRouter":  return "https://openrouter.ai/api/v1";
@@ -41,6 +45,40 @@ export function buildChatCompletionsUrl(baseUrl: string): string {
 }
 
 /**
+ * Build a Gemini generateContent / streamGenerateContent URL.
+ *
+ * Google (AI Studio / compatible relays):
+ *   {baseUrl}/models/{model}:generateContent?key=...
+ *
+ * Google Cloud (Gemini platform / Agent Platform API): baseUrl is the
+ * project/location prefix, for example
+ *   https://aiplatform.googleapis.com/v1/projects/<PROJECT_ID>/locations/global
+ * and the key is sent in the x-goog-api-key header instead of the URL.
+ */
+export function buildGeminiGenerateContentUrl(
+    config: Pick<ApiConfig, "provider" | "apiKey" | "defaultModel">,
+    baseUrl: string,
+    stream = false,
+): string {
+    const model = config.defaultModel
+        .trim()
+        .replace(/^publishers\/google\/models\//, "")
+        .replace(/^models\//, "");
+    const method = stream ? "streamGenerateContent" : "generateContent";
+    const root = baseUrl.replace(/\/$/, "");
+
+    if (isGoogleCloudApi(config)) {
+        const query = stream ? "?alt=sse" : "";
+        return `${root}/publishers/google/models/${encodeURIComponent(model)}:${method}${query}`;
+    }
+
+    const query = stream
+        ? `?alt=sse&key=${encodeURIComponent(config.apiKey)}`
+        : `?key=${encodeURIComponent(config.apiKey)}`;
+    return `${root}/models/${encodeURIComponent(model)}:${method}${query}`;
+}
+
+/**
  * Build request headers for an API config.
  * Handles provider-specific headers (OpenRouter, Anthropic, etc.)
  * and custom proxy/relay sites that use standard Bearer auth.
@@ -54,6 +92,9 @@ export function buildRequestHeaders(config: ApiConfig, baseUrl: string): Record<
         // Native Anthropic API uses x-api-key
         headers["x-api-key"] = config.apiKey;
         headers["anthropic-version"] = "2023-06-01";
+    } else if (isGoogleCloudApi(config)) {
+        // Gemini platform API keys use x-goog-api-key; do not send Bearer auth.
+        headers["x-goog-api-key"] = config.apiKey;
     } else {
         // All others (including Anthropic via proxy/relay) use Bearer token
         headers["Authorization"] = `Bearer ${config.apiKey}`;
@@ -79,6 +120,14 @@ export function isNativeAnthropicApi(config: ApiConfig): boolean {
 }
 
 /**
+ * Check if this provider uses Google Cloud Gemini platform
+ * (Agent Platform API, aiplatform.googleapis.com) rather than AI Studio.
+ */
+export function isGoogleCloudApi(config: Pick<ApiConfig, "provider">): boolean {
+    return config.provider === "Google Cloud";
+}
+
+/**
  * Check if this provider uses the native Google Gemini API format.
  * Only true for direct Google API — proxies that wrap Gemini behind
  * OpenAI-compatible endpoints should use Custom provider + baseUrl.
@@ -87,7 +136,7 @@ export function isNativeGoogleApi(config: ApiConfig): boolean {
     // 之前要求 baseUrl 必须为空才认为是原生 Gemini，这导致中转站（如 dzzi.ai 暴露的 /v1beta 端点）
     // 没法被识别成原生 Gemini，只能走 OpenAI 兼容路径，进而 thoughtSignature 丢失、多轮工具调用失败。
     // 现在只要 provider=Google 就走原生 Gemini 协议；用户填的 baseUrl 由 determineBaseUrl 处理。
-    return config.provider === "Google";
+    return config.provider === "Google" || isGoogleCloudApi(config);
 }
 
 /**
@@ -131,8 +180,8 @@ export async function simpleLLMCall(
             });
         } else if (isNativeGoogleApi(config)) {
             // Google Gemini API
-            fetchUrl = `${baseUrl.replace(/\/$/, "")}/models/${config.defaultModel}:generateContent?key=${config.apiKey}`;
-            // Remove Authorization header for Gemini (uses URL key)
+            fetchUrl = buildGeminiGenerateContentUrl(config, baseUrl);
+            // Remove Authorization header for Gemini (URL key or x-goog-api-key)
             delete headers["Authorization"];
             const parts = messages.map(m => ({
                 role: m.role === "assistant" ? "model" : "user",

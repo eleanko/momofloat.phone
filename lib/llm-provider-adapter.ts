@@ -2,9 +2,11 @@ import type { LLMContentPart, LLMMessage } from "./llm-prompt-assembler";
 import type { ApiConfig, PresetConfig } from "./settings-types";
 import {
     buildChatCompletionsUrl,
+    buildGeminiGenerateContentUrl,
     buildRequestHeaders,
     determineBaseUrl,
     isNativeAnthropicApi,
+    isGoogleCloudApi,
     isNativeGoogleApi,
     stripHallucinatedTimestamps,
 } from "./api-helpers";
@@ -654,7 +656,7 @@ function buildGeminiRequest(
         generationConfig.maxOutputTokens = preset.openai_max_tokens;
     }
     const body: Record<string, unknown> = {
-        contents: compactGeminiContents(rest),
+        contents: compactGeminiContents(rest, isGoogleCloudApi(config)),
         safetySettings: [
             { category: "HARM_CATEGORY_HARASSMENT", threshold: "BLOCK_NONE" },
             { category: "HARM_CATEGORY_HATE_SPEECH", threshold: "BLOCK_NONE" },
@@ -673,11 +675,8 @@ function buildGeminiRequest(
             })),
         }];
     }
-    const method = options.stream
-        ? `streamGenerateContent?alt=sse&key=${encodeURIComponent(config.apiKey)}`
-        : `generateContent?key=${encodeURIComponent(config.apiKey)}`;
     return {
-        url: `${baseUrl.replace(/\/$/, "")}/models/${config.defaultModel}:${method}`,
+        url: buildGeminiGenerateContentUrl(config, baseUrl, options.stream),
         headers,
         body,
         providerKind: "gemini",
@@ -685,10 +684,19 @@ function buildGeminiRequest(
     };
 }
 
-function compactGeminiContents(messages: LlmRequestMessage[]): Array<{ role: "user" | "model" | "tool"; parts: unknown[] }> {
+function compactGeminiContents(
+    messages: LlmRequestMessage[],
+    useUserRoleForToolResults = false,
+): Array<{ role: "user" | "model" | "tool"; parts: unknown[] }> {
     const compacted: Array<{ role: "user" | "model" | "tool"; parts: unknown[] }> = [];
     for (const message of messages) {
-        const role = message.role === "assistant" ? "model" : message.role === "tool" ? "tool" : "user";
+        // Agent Platform Content roles are user/model; functionResponse parts
+        // belong in a user turn. Keep the legacy Google relay behaviour intact.
+        const role = message.role === "assistant"
+            ? "model"
+            : message.role === "tool" && !useUserRoleForToolResults
+                ? "tool"
+                : "user";
         const parts = geminiParts(message);
         const last = compacted[compacted.length - 1];
         if (last && last.role === role) last.parts.push(...parts);
