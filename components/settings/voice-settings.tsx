@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/ui/modal";
 import { Toggle, Input } from "@/components/ui/form";
 import { Alert } from "@/components/ui/feedback";
 
-const SUPPORTED_VOICE_PROVIDERS = new Set(["Minimax", "OpenAI"]);
+const SUPPORTED_VOICE_PROVIDERS = new Set(["Minimax", "OpenAI", "GoogleCloud"]);
 const MINIMAX_BASE_URL_OPTIONS = [
     { id: "cn", label: "国内版", baseUrl: "https://api.minimaxi.com/v1" },
     { id: "global", label: "海外版", baseUrl: "https://api.minimax.io/v1" },
@@ -30,6 +30,7 @@ const VOICE_PROVIDER_OPTIONS = [
     { value: "OpenAI", label: "OpenAI TTS" },
     { value: "MinimaxCN", label: "Minimax 语音国内版" },
     { value: "MinimaxGlobal", label: "Minimax 语音海外版" },
+    { value: "GoogleCloud", label: "Google Cloud 语音" },
 ];
 
 const DEFAULT_VOICE_CONFIGS: VoiceApiConfig[] = [
@@ -170,6 +171,22 @@ const DEFAULT_OPENAI_VOICES = [
     { id: "shimmer", name: "Shimmer" },
 ];
 
+const DEFAULT_GOOGLE_VOICES = [
+    { id: "yue-HK-Standard-A", name: "粤语女声 A (yue-HK-Standard-A)" },
+    { id: "yue-HK-Standard-B", name: "粤语男声 B (yue-HK-Standard-B)" },
+    { id: "yue-HK-Standard-C", name: "粤语女声 C (yue-HK-Standard-C)" },
+    { id: "yue-HK-Standard-D", name: "粤语男声 D (yue-HK-Standard-D)" },
+    { id: "cmn-CN-Neural2-A", name: "普通话女声 (cmn-CN-Neural2-A)" },
+    { id: "cmn-CN-Neural2-B", name: "普通话男声 (cmn-CN-Neural2-B)" },
+    { id: "cmn-CN-Neural2-C", name: "普通话男声 (cmn-CN-Neural2-C)" },
+    { id: "cmn-CN-Neural2-D", name: "普通话女声 (cmn-CN-Neural2-D)" },
+    { id: "cmn-TW-Neural2-A", name: "台湾普通话女声 (cmn-TW-Neural2-A)" },
+    { id: "cmn-TW-Neural2-B", name: "台湾普通话男声 (cmn-TW-Neural2-B)" },
+    { id: "cmn-TW-Neural2-C", name: "台湾普通话女声 (cmn-TW-Neural2-C)" },
+    { id: "en-US-Neural2-F", name: "英语女声 (en-US-Neural2-F)" },
+    { id: "en-US-Neural2-D", name: "英语男声 (en-US-Neural2-D)" },
+];
+
 type VoiceOption = { id: string; name: string; createdAt?: number };
 
 function uniqueOptions(options: VoiceOption[]): VoiceOption[] {
@@ -182,8 +199,10 @@ function uniqueOptions(options: VoiceOption[]): VoiceOption[] {
 }
 
 function defaultVoiceOptions(provider: string): VoiceOption[] {
-    return provider === "OpenAI" ? DEFAULT_OPENAI_VOICES : DEFAULT_MINIMAX_VOICES;
-}
+    if (provider === "OpenAI") return DEFAULT_OPENAI_VOICES;
+    if (provider === "GoogleCloud") return DEFAULT_GOOGLE_VOICES;
+    return DEFAULT_MINIMAX_VOICES;
+}}
 
 function voiceOptionsForConfig(config: VoiceApiConfig, fetchedVoices: Record<string, VoiceOption[]>): VoiceOption[] {
     return uniqueOptions([
@@ -222,6 +241,7 @@ function makeCloneVoiceId(config: VoiceApiConfig): string {
 
 function providerSelectValue(config: VoiceApiConfig): string {
     if (config.provider === "OpenAI") return "OpenAI";
+    if (config.provider === "GoogleCloud") return "GoogleCloud";
     return config.baseUrl === GLOBAL_MINIMAX_BASE_URL ? "MinimaxGlobal" : "MinimaxCN";
 }
 
@@ -312,6 +332,18 @@ export function VoiceSettings() {
                 defaultVoice: "alloy",
             });
             setManualModelIds(prev => ({ ...prev, [id]: true }));
+            setManualVoiceIds(prev => ({ ...prev, [id]: false }));
+            return;
+        }
+        if (providerOption === "GoogleCloud") {
+            updateConfig(id, {
+                provider: "GoogleCloud",
+                baseUrl: "https://texttospeech.googleapis.com/v1",
+                model: "",
+                defaultVoice: "cmn-CN-Neural2-A",
+                speechSpeed: DEFAULT_SPEECH_SPEED,
+            });
+            setManualModelIds(prev => ({ ...prev, [id]: false }));
             setManualVoiceIds(prev => ({ ...prev, [id]: false }));
             return;
         }
@@ -499,6 +531,8 @@ export function VoiceSettings() {
 
             } else if (config.provider === "OpenAI") {
                 setFetchedVoices(prev => ({ ...prev, [config.id]: DEFAULT_OPENAI_VOICES }));
+            } else if (config.provider === "GoogleCloud") {
+                setFetchedVoices(prev => ({ ...prev, [config.id]: DEFAULT_GOOGLE_VOICES }));
             } else {
                 throw new Error("该服务商暂不支持拉取模型列表");
             }
@@ -841,6 +875,28 @@ export function VoiceSettings() {
                                             </>
                                         )}
 
+                                        {config.provider === "GoogleCloud" && (
+                                            <>
+                                                <span className="menu-desc ml-1">使用 Google Cloud Text-to-Speech。需先在 Google Cloud 项目中启用该 API，API Key 填 Google Cloud 的密钥（建议只授权 Text-to-Speech API）。</span>
+                                                <div className="flex flex-col gap-1">
+                                                    <div className="flex items-center justify-between px-1">
+                                                        <label className="menu-desc">语速 (Speed)</label>
+                                                        <span className="menu-label font-medium">{(config.speechSpeed ?? DEFAULT_SPEECH_SPEED).toFixed(1)}×</span>
+                                                    </div>
+                                                    <input
+                                                        type="range"
+                                                        min={0.5}
+                                                        max={2.0}
+                                                        step={0.1}
+                                                        value={config.speechSpeed ?? DEFAULT_SPEECH_SPEED}
+                                                        onChange={(e) => updateConfig(config.id, { speechSpeed: Number(e.target.value) })}
+                                                        className="w-full accent-black"
+                                                        aria-label="Google Cloud 语速"
+                                                    />
+                                                </div>
+                                            </>
+                                        )}
+
                                         <div className="flex flex-col gap-1">
                                             <label className="menu-desc ml-1">默认音色 (Default Voice) 或 自定义 Voice ID</label>
                                             <div className="flex flex-col gap-2">
@@ -851,7 +907,7 @@ export function VoiceSettings() {
                                                                 type="text"
                                                                 value={config.defaultVoice}
                                                                 onChange={(e) => updateConfig(config.id, { defaultVoice: e.target.value })}
-                                                                placeholder={config.provider === "OpenAI" ? "alloy" : "male-qn-qingse 或克隆 Voice ID"}
+                                                                placeholder={config.provider === "OpenAI" ? "alloy" : config.provider === "GoogleCloud" ? "yue-HK-Standard-A" : "male-qn-qingse 或克隆 Voice ID"}
                                                                 className="flex-1"
                                                             />
                                                             <button

@@ -25,6 +25,7 @@ export function resolveVoiceConfig(characterId: string, appId?: ContentAppId): V
  * Supported providers:
  * - Minimax: REST API → hex-encoded mp3
  * - OpenAI: REST API → binary audio blob
+ * - GoogleCloud: Cloud Text-to-Speech REST API → base64 mp3
  */
 export async function synthesizeSpeech(
     text: string,
@@ -41,6 +42,10 @@ export async function synthesizeSpeech(
 
     if (provider === "OpenAI") {
         return synthesizeOpenAI(text, voiceConfig);
+    }
+
+    if (provider === "GoogleCloud") {
+        return synthesizeGoogleCloud(text, voiceConfig);
     }
 
     return null;
@@ -175,6 +180,51 @@ async function synthesizeOpenAI(text: string, config: VoiceApiConfig): Promise<B
 
     const blob = await response.blob();
     return new Blob([await blob.arrayBuffer()], { type: "audio/mpeg" });
+}
+
+// ── Google Cloud Text-to-Speech ─────────────────────
+
+async function synthesizeGoogleCloud(text: string, config: VoiceApiConfig): Promise<Blob | null> {
+    if (!config.apiKey) throw new Error("Google Cloud API Key 未配置");
+
+        const baseUrl = (config.baseUrl || "https://texttospeech.googleapis.com/v1").replace(/\/$/, "");
+        const voiceName = config.defaultVoice || "cmn-CN-Neural2-A";
+        // Voice names look like "yue-HK-Standard-A" / "cmn-CN-Neural2-A":
+        // the first two segments are the language code Google expects.
+        const languageCode = voiceName.split("-").slice(0, 2).join("-");
+        const speakingRate = typeof config.speechSpeed === "number" && Number.isFinite(config.speechSpeed)
+            ? Math.min(2, Math.max(0.5, config.speechSpeed))
+            : 1.0;
+
+        const response = await fetchWithTimeout(`${baseUrl}/text:synthesize`, {
+            method: "POST",
+            headers: {
+                "x-goog-api-key": config.apiKey.trim(),
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                input: { text },
+                voice: { languageCode, name: voiceName },
+                audioConfig: { audioEncoding: "MP3", speakingRate },
+            }),
+        });
+
+        if (!response.ok) {
+            const err = await response.json().catch(() => ({}));
+            throw new Error(err.error?.message || `Google Cloud 语音合成请求失败 (${response.status})`);
+        }
+
+        const data = await response.json();
+        if (data.audioContent) {
+            const binary = atob(data.audioContent);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+            return new Blob([bytes], { type: "audio/mpeg" });
+        }
+
+        throw new Error("Google Cloud 未返回音频数据");
 }
 
 // ── iOS audio playback that coexists with speech recognition ──────────
