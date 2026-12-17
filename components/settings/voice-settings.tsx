@@ -202,7 +202,7 @@ function defaultVoiceOptions(provider: string): VoiceOption[] {
     if (provider === "OpenAI") return DEFAULT_OPENAI_VOICES;
     if (provider === "GoogleCloud") return DEFAULT_GOOGLE_VOICES;
     return DEFAULT_MINIMAX_VOICES;
-}}
+}
 
 function voiceOptionsForConfig(config: VoiceApiConfig, fetchedVoices: Record<string, VoiceOption[]>): VoiceOption[] {
     return uniqueOptions([
